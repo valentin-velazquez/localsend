@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android", "web"],
+  "apple": {
+    "modules": ["HttpServerModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.httpserver.HttpServerModule"]
+  }
+}
