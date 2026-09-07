@@ -18,7 +18,7 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.leyenditas.Mobile"
+      "package": "com.vapalepen.localsend"
     },
     "web": {
       "output": "static",

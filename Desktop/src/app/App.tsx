@@ -15,25 +15,27 @@ interface Transferencia {
   progreso: number;
   velocidad: string;
   estado: "activa" | "completada" | "error";
+  dispositivoIp: string;
 }
 
 // ─── Icons ───────────────────────────────────────────────────
 const IconPC = () => (
-  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-    <rect x="2" y="3" width="20" height="14" rx="2"/>
-    <path d="M8 21h8M12 17v4"/>
-  </svg>
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={colors.accent} strokeWidth="2" strokeLinecap="round">
+  <circle cx="5" cy="19" r="2" fill={colors.accent} stroke="none"/>
+  <path d="M4 11a9 9 0 0 1 9 9"/>
+  <path d="M4 4a16 16 0 0 1 16 16"/>
+</svg>
 );
 
 const IconPhone = () => (
-  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
     <rect x="5" y="2" width="14" height="20" rx="2"/>
     <circle cx="12" cy="18" r="1" fill="currentColor"/>
   </svg>
 );
 
 const IconLaptop = () => (
-  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
     <path d="M4 16V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10"/>
     <path d="M2 16h20v2H2z"/>
   </svg>
@@ -46,6 +48,13 @@ const IconFile = () => (
   </svg>
 );
 
+const IconSend = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+    <path d="M22 2 11 13"/>
+    <path d="M22 2 15 22l-4-9-9-4z"/>
+  </svg>
+);
+
 const IconSettings = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
     <circle cx="12" cy="12" r="3"/>
@@ -53,14 +62,14 @@ const IconSettings = () => (
   </svg>
 );
 
-// ─── Device Icon selector ─────────────────────────────────────
-function DeviceIcon({ alias }: { alias: string }) {
+// ─── Device Icon + type label selector ────────────────────────
+function tipoDispositivo(alias: string): { label: string; icon: JSX.Element } {
   const a = alias.toLowerCase();
-  if (a.includes("phone") || a.includes("android") || a.includes("iphone") || a.includes("samsung") || a.includes("pixel"))
-    return <IconPhone />;
+  if (a.includes("phone") || a.includes("android") || a.includes("iphone") || a.includes("samsung") || a.includes("pixel") || a.includes("celular") || a.includes("mobile"))
+    return { label: "Mobile", icon: <IconPhone /> };
   if (a.includes("laptop") || a.includes("macbook") || a.includes("notebook"))
-    return <IconLaptop />;
-  return <IconPC />;
+    return { label: "Laptop", icon: <IconLaptop /> };
+  return { label: "PC", icon: <IconPC /> };
 }
 
 // ─── App ─────────────────────────────────────────────────────
@@ -73,11 +82,12 @@ export default function App() {
   const [mostrarConfig, setMostrarConfig] = useState(false);
   const [aliasInput, setAliasInput] = useState("");
   const [dispositivoSeleccionado, setDispositivoSeleccionado] = useState<Dispositivo | null>(null);
-  const [mostrarIPde, setMostrarIPde] = useState<string | null>(null);
   const dropRef = useRef<HTMLDivElement>(null);
   const [mostrarAgregarIP, setMostrarAgregarIP] = useState(false);
   const [ipInput, setIpInput] = useState("");
   const [aliasIPInput, setAliasIPInput] = useState("");
+  const [notificacion, setNotificacion] = useState<string | null>(null);
+
   // Cargar alias y polling de dispositivos
   useEffect(() => {
     window.api.obtenerAlias().then((a) => {
@@ -92,6 +102,26 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
+  // Escuchar el progreso real de los envíos
+  useEffect(() => {
+    const unsubscribe = window.api.onProgresoEnvio(({ transferenciaId, enviados, total }) => {
+      const porcentaje = Math.min(100, Math.round((enviados / total) * 100));
+      setTransferencias(prev =>
+        prev.map(t => t.id === transferenciaId ? { ...t, progreso: porcentaje } : t)
+      );
+    });
+    return unsubscribe;
+  }, []);
+
+  // Mostrar un aviso cuando termina de guardarse un archivo recibido
+  useEffect(() => {
+    const unsubscribe = window.api.onArchivoRecibido((archivo: { nombre: string; ruta: string }) => {
+      setNotificacion(`Guardado en: ${archivo.ruta}`);
+      setTimeout(() => setNotificacion(null), 5000);
+    });
+    return unsubscribe;
+  }, []);
+
   // Drag & Drop handlers
   const onDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -103,47 +133,46 @@ export default function App() {
   }, []);
 
   const onDrop = useCallback(async (e: React.DragEvent) => {
-  e.preventDefault();
-  setDragging(false);
-  const files = Array.from(e.dataTransfer.files);
-  if (files.length === 0) return;
-  if (!dispositivoSeleccionado) {
-    alert("Seleccioná un dispositivo primero");
-    return;
-  }
-
- for (const file of files) {
-  const rutaArchivo = window.api.getFilePath(file);
-  console.log("ruta:", rutaArchivo);
-  
-  if (!rutaArchivo) {
-    console.error("No se pudo obtener la ruta del archivo");
-    continue;
-  }
-
-    const id = "t-" + Date.now() + Math.random();
-    setTransferencias(prev => [...prev, {
-      id,
-      nombre: file.name,
-      tipo: "enviando",
-      progreso: 0,
-      velocidad: "...",
-      estado: "activa",
-    }]);
-
-    try {
-      await window.api.enviarArchivo(rutaArchivo, dispositivoSeleccionado);
-      setTransferencias(prev =>
-        prev.map(t => t.id === id ? { ...t, progreso: 100, estado: "completada", velocidad: "✓" } : t)
-      );
-    } catch (err) {
-      console.error("Error enviando:", err);
-      setTransferencias(prev =>
-        prev.map(t => t.id === id ? { ...t, estado: "error", velocidad: "✗ Error" } : t)
-      );
+    e.preventDefault();
+    setDragging(false);
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length === 0) return;
+    if (!dispositivoSeleccionado) {
+      alert("Seleccioná un dispositivo primero");
+      return;
     }
-  }
-}, [dispositivoSeleccionado]);
+
+    for (const file of files) {
+      const rutaArchivo = window.api.getFilePath(file);
+      if (!rutaArchivo) {
+        console.error("No se pudo obtener la ruta del archivo");
+        continue;
+      }
+
+      const id = "t-" + Date.now() + Math.random();
+      setTransferencias(prev => [...prev, {
+        id,
+        nombre: file.name,
+        tipo: "enviando",
+        progreso: 0,
+        velocidad: "...",
+        estado: "activa",
+        dispositivoIp: dispositivoSeleccionado.ip,
+      }]);
+
+      try {
+        await window.api.enviarArchivo(rutaArchivo, dispositivoSeleccionado, id);
+        setTransferencias(prev =>
+          prev.map(t => t.id === id ? { ...t, progreso: 100, estado: "completada", velocidad: "✓" } : t)
+        );
+      } catch (err) {
+        console.error("Error enviando:", err);
+        setTransferencias(prev =>
+          prev.map(t => t.id === id ? { ...t, estado: "error", velocidad: "✗ Error" } : t)
+        );
+      }
+    }
+  }, [dispositivoSeleccionado]);
 
   const guardarAlias = async () => {
     await window.api.guardarAlias(aliasInput);
@@ -152,87 +181,93 @@ export default function App() {
   };
 
   const agregarIPManual = async () => {
-  if (!ipInput.trim()) return;
-  await window.api.agregarDispositivo({
-    alias: aliasIPInput.trim() || ipInput.trim(),
-    ip: ipInput.trim(),
-    puerto: 53317,
-  });
-  setIpInput("");
-  setAliasIPInput("");
-  setMostrarAgregarIP(false);
-};
+    if (!ipInput.trim()) return;
+    await window.api.agregarDispositivo({
+      alias: aliasIPInput.trim() || ipInput.trim(),
+      ip: ipInput.trim(),
+      puerto: 53317,
+    });
+    setIpInput("");
+    setAliasIPInput("");
+    setMostrarAgregarIP(false);
+  };
+
+  const transferenciasDelDispositivo = transferencias.filter(
+    (t) => t.dispositivoIp === dispositivoSeleccionado?.ip
+  );
 
   return (
     <div style={styles.root}>
-      {/* ── Sidebar ── */}
+      {notificacion && (
+        <div style={styles.toast}>
+          <span style={styles.toastDot} />
+          {notificacion}
+        </div>
+      )}
+      {/* ── Sidebar (nav estilo LocalSend) ── */}
       <aside style={styles.sidebar}>
         <div style={styles.logo}>
           <div style={styles.logoIcon}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4D9EFF" strokeWidth="2">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={colors.accent} strokeWidth="2">
               <path d="M12 2L2 7l10 5 10-5-10-5z"/>
               <path d="M2 17l10 5 10-5"/>
               <path d="M2 12l10 5 10-5"/>
             </svg>
           </div>
-          <span style={styles.logoText}>Droply</span>
+          <span style={styles.logoText}>Local-VAPALEPEN</span>
         </div>
+
+        {/* Nav estilo lista, como Receive/Send/Settings del original */}
+        <nav style={styles.nav}>
+          <div style={styles.navItemActive}>
+            <IconSend />
+            <span>Enviar</span>
+          </div>
+          <button style={styles.navItem} onClick={() => setMostrarConfig(true)}>
+            <IconSettings />
+            <span>Configuración</span>
+          </button>
+        </nav>
 
         <div style={styles.statusCard}>
           <div style={styles.statusRow}>
-            <div style={{ ...styles.led, background: servidorActivo ? "#22C55E" : "#EF4444", boxShadow: servidorActivo ? "0 0 8px #22C55E" : "0 0 8px #EF4444" }} />
+            <div style={{ ...styles.led, background: servidorActivo ? colors.accent : "#EF4444", boxShadow: servidorActivo ? `0 0 8px ${colors.accent}` : "0 0 8px #EF4444" }} />
             <span style={styles.statusLabel}>{servidorActivo ? "Escuchando" : "Inactivo"}</span>
           </div>
-          <div style={styles.aliasRow}>
-            <span style={styles.aliasText}>{alias}</span>
-          </div>
+          <span style={styles.aliasText}>{alias}</span>
         </div>
 
         <div style={styles.sidebarSection}>
-          <span style={styles.sectionLabel}>DISPOSITIVOS</span>
+          <span style={styles.sectionLabel}>DISPOSITIVOS CERCANOS</span>
           {dispositivos.length === 0 ? (
             <div style={styles.emptyDevices}>
               <div style={styles.radarDot} />
               <span style={styles.emptyText}>Buscando en la red...</span>
             </div>
           ) : (
-            dispositivos.map((d) => (
-              <div
-                key={d.ip}
-                style={{
-                  ...styles.deviceCard,
-                  ...(dispositivoSeleccionado?.ip === d.ip ? styles.deviceCardActive : {}),
-                }}
-                onClick={() => setDispositivoSeleccionado(d)}
-                onMouseEnter={() => setMostrarIPde(d.ip)}
-                onMouseLeave={() => setMostrarIPde(null)}
-              >
-                <div style={styles.deviceIcon}>
-                  <DeviceIcon alias={d.alias} />
+            dispositivos.map((d) => {
+              const tipo = tipoDispositivo(d.alias);
+              const activo = dispositivoSeleccionado?.ip === d.ip;
+              return (
+                <div
+                  key={d.ip}
+                  style={{ ...styles.deviceCard, ...(activo ? styles.deviceCardActive : {}) }}
+                  onClick={() => setDispositivoSeleccionado(d)}
+                >
+                  <div style={styles.deviceIcon}>{tipo.icon}</div>
+                  <div style={styles.deviceInfo}>
+                    <span style={styles.deviceAlias}>{d.alias}</span>
+                    <div style={styles.badgeRow}>
+                      <span style={styles.badge}>{tipo.label}</span>
+                      <span style={styles.badgeMuted}>{d.ip}</span>
+                    </div>
+                  </div>
                 </div>
-                <div style={styles.deviceInfo}>
-                  <span style={styles.deviceAlias}>{d.alias}</span>
-                  {mostrarIPde === d.ip && (
-                    <span style={styles.deviceIP}>{d.ip}</span>
-                  )}
-                </div>
-                {dispositivoSeleccionado?.ip === d.ip && (
-                  <div style={styles.deviceSelected} />
-                )}
-              </div>
-            ))
+              );
+            })
           )}
-        </div>
-<button
-  style={styles.agregarIPBtn}
-  onClick={() => setMostrarAgregarIP(true)}
->
-  + IP manual
-</button>
-        <div style={styles.sidebarBottom}>
-          <button style={styles.configBtn} onClick={() => setMostrarConfig(true)}>
-            <IconSettings />
-            <span>Configuración</span>
+          <button style={styles.agregarIPBtn} onClick={() => setMostrarAgregarIP(true)}>
+            + IP manual
           </button>
         </div>
       </aside>
@@ -278,14 +313,25 @@ export default function App() {
           </div>
         </div>
 
-        {/* Transferencias */}
-        {transferencias.length > 0 && (
+        {/* Transferencias (solo las del dispositivo seleccionado) */}
+        {transferenciasDelDispositivo.length > 0 && (
           <div style={styles.transferList}>
             <span style={styles.sectionLabel}>TRANSFERENCIAS</span>
-            {transferencias.map((t) => (
+            {transferenciasDelDispositivo.map((t) => (
               <div key={t.id} style={styles.transferCard}>
                 <div style={styles.transferHeader}>
-                  <span style={styles.transferName}>{t.nombre}</span>
+                  <div style={styles.transferNameRow}>
+                    <div
+                      style={{
+                        ...styles.transferDirIcon,
+                        background: t.tipo === "recibiendo" ? "#22C55E22" : `${colors.accent}22`,
+                        color: t.tipo === "recibiendo" ? "#22C55E" : colors.accent,
+                      }}
+                    >
+                      {t.tipo === "recibiendo" ? "↓" : "↑"}
+                    </div>
+                    <span style={styles.transferName}>{t.nombre}</span>
+                  </div>
                   <span style={styles.transferSpeed}>{t.velocidad}</span>
                 </div>
                 <div style={styles.progressBar}>
@@ -293,7 +339,11 @@ export default function App() {
                 </div>
                 <div style={styles.transferFooter}>
                   <span style={styles.transferPct}>{t.progreso}%</span>
-                  <span style={styles.transferTipo}>{t.tipo === "recibiendo" ? "↓ Recibiendo" : "↑ Enviando"}</span>
+                  <span style={styles.transferTipo}>
+                    {t.tipo === "recibiendo"
+                      ? (t.estado === "completada" ? "✓ Recibido" : t.estado === "error" ? "✗ Error" : "↓ Recibiendo")
+                      : (t.estado === "completada" ? "✓ Enviado" : t.estado === "error" ? "✗ Error" : "↑ Enviando")}
+                  </span>
                 </div>
               </div>
             ))}
@@ -325,38 +375,43 @@ export default function App() {
       )}
 
       {mostrarAgregarIP && (
-  <div style={styles.modalOverlay} onClick={() => setMostrarAgregarIP(false)}>
-    <div style={styles.modal} onClick={(e) => e.stopPropagation()}>
-      <h2 style={styles.modalTitle}>Agregar dispositivo</h2>
-      <div style={styles.formGroup}>
-        <label style={styles.formLabel}>Alias</label>
-        <input
-          style={styles.input}
-          value={aliasIPInput}
-          onChange={(e) => setAliasIPInput(e.target.value)}
-          placeholder="ej: PC de trabajo"
-        />
-      </div>
-      <div style={styles.formGroup}>
-        <label style={styles.formLabel}>Dirección IP</label>
-        <input
-          style={styles.input}
-          value={ipInput}
-          onChange={(e) => setIpInput(e.target.value)}
-          placeholder="ej: 192.168.0.50"
-          onKeyDown={(e) => e.key === "Enter" && agregarIPManual()}
-        />
-      </div>
-      <div style={styles.modalButtons}>
-        <button style={styles.btnSecondary} onClick={() => setMostrarAgregarIP(false)}>Cancelar</button>
-        <button style={styles.btnPrimary} onClick={agregarIPManual}>Agregar</button>
-      </div>
-    </div>
-  </div>
-)}
+        <div style={styles.modalOverlay} onClick={() => setMostrarAgregarIP(false)}>
+          <div style={styles.modal} onClick={(e) => e.stopPropagation()}>
+            <h2 style={styles.modalTitle}>Agregar dispositivo</h2>
+            <div style={styles.formGroup}>
+              <label style={styles.formLabel}>Alias</label>
+              <input
+                style={styles.input}
+                value={aliasIPInput}
+                onChange={(e) => setAliasIPInput(e.target.value)}
+                placeholder="ej: PC de trabajo"
+              />
+            </div>
+            <div style={styles.formGroup}>
+              <label style={styles.formLabel}>Dirección IP</label>
+              <input
+                style={styles.input}
+                value={ipInput}
+                onChange={(e) => setIpInput(e.target.value)}
+                placeholder="ej: 192.168.0.50"
+                onKeyDown={(e) => e.key === "Enter" && agregarIPManual()}
+              />
+            </div>
+            <div style={styles.modalButtons}>
+              <button style={styles.btnSecondary} onClick={() => setMostrarAgregarIP(false)}>Cancelar</button>
+              <button style={styles.btnPrimary} onClick={agregarIPManual}>Agregar</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
+
+// ─── Paleta (teal, como el LocalSend real) ────────────────────
+const colors = {
+  accent: "#2563EB",
+};
 
 // ─── Styles ──────────────────────────────────────────────────
 const styles: Record<string, React.CSSProperties> = {
@@ -371,7 +426,7 @@ const styles: Record<string, React.CSSProperties> = {
 
   // Sidebar
   sidebar: {
-    width: 240,
+    width: 260,
     background: "#1A1D27",
     borderRight: "1px solid #252836",
     display: "flex",
@@ -401,8 +456,40 @@ const styles: Record<string, React.CSSProperties> = {
     letterSpacing: "-0.5px",
     color: "#E8EAF0",
   },
+  nav: {
+    display: "flex",
+    flexDirection: "column" as const,
+    gap: 2,
+    padding: "12px",
+    borderBottom: "1px solid #252836",
+  },
+  navItemActive: {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    padding: "10px 12px",
+    borderRadius: 8,
+    background: `${colors.accent}22`,
+    color: colors.accent,
+    fontSize: 13,
+    fontWeight: 600,
+  },
+  navItem: {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    padding: "10px 12px",
+    borderRadius: 8,
+    background: "transparent",
+    border: "none",
+    color: "#6B7280",
+    fontSize: 13,
+    fontWeight: 600,
+    cursor: "pointer",
+    textAlign: "left" as const,
+  },
   statusCard: {
-    margin: "16px 12px",
+    margin: "12px 12px 0",
     background: "#0F1117",
     borderRadius: 10,
     padding: "12px 14px",
@@ -426,11 +513,6 @@ const styles: Record<string, React.CSSProperties> = {
     color: "#6B7280",
     textTransform: "uppercase" as const,
     letterSpacing: "0.05em",
-  },
-  aliasRow: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
   },
   aliasText: {
     fontSize: 14,
@@ -461,8 +543,8 @@ const styles: Record<string, React.CSSProperties> = {
     width: 10,
     height: 10,
     borderRadius: "50%",
-    background: "#4D9EFF",
-    boxShadow: "0 0 0 0 rgba(77, 158, 255, 0.4)",
+    background: colors.accent,
+    boxShadow: `0 0 0 0 ${colors.accent}66`,
     animation: "pulse 2s infinite",
   },
   emptyText: {
@@ -471,75 +553,71 @@ const styles: Record<string, React.CSSProperties> = {
     textAlign: "center" as const,
   },
   agregarIPBtn: {
-  width: "100%",
-  background: "transparent",
-  border: "1px dashed #252836",
-  borderRadius: 8,
-  color: "#4B5563",
-  fontSize: 12,
-  padding: "7px 0",
-  cursor: "pointer",
-  marginTop: 8,
-},
+    width: "100%",
+    background: "transparent",
+    border: "1px dashed #252836",
+    borderRadius: 8,
+    color: "#4B5563",
+    fontSize: 12,
+    padding: "7px 0",
+    cursor: "pointer",
+    marginTop: 8,
+  },
   deviceCard: {
     display: "flex",
     alignItems: "center",
     gap: 10,
     padding: "10px 10px",
-    borderRadius: 8,
+    borderRadius: 10,
     cursor: "pointer",
-    marginBottom: 4,
+    marginBottom: 6,
     transition: "background 0.15s",
-    position: "relative" as const,
     border: "1px solid transparent",
+    background: "#20232F",
   },
   deviceCardActive: {
-    background: "#0F1117",
-    border: "1px solid #4D9EFF33",
+    background: `${colors.accent}18`,
+    border: `1px solid ${colors.accent}55`,
   },
   deviceIcon: {
-    color: "#4D9EFF",
+    color: colors.accent,
     flexShrink: 0,
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    background: "#0F1117",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
   },
   deviceInfo: {
     flex: 1,
     display: "flex",
     flexDirection: "column" as const,
-    gap: 2,
+    gap: 4,
   },
   deviceAlias: {
     fontSize: 13,
-    fontWeight: 500,
+    fontWeight: 600,
     color: "#E8EAF0",
   },
-  deviceIP: {
-    fontSize: 11,
-    color: "#6B7280",
-    fontFamily: "'JetBrains Mono', monospace",
-  },
-  deviceSelected: {
-    width: 6,
-    height: 6,
-    borderRadius: "50%",
-    background: "#4D9EFF",
-  },
-  sidebarBottom: {
-    padding: "12px",
-    borderTop: "1px solid #252836",
-  },
-  configBtn: {
+  badgeRow: {
     display: "flex",
     alignItems: "center",
-    gap: 8,
-    width: "100%",
-    background: "transparent",
-    border: "none",
+    gap: 6,
+  },
+  badge: {
+    fontSize: 10,
+    fontWeight: 700,
+    color: colors.accent,
+    background: `${colors.accent}22`,
+    borderRadius: 5,
+    padding: "2px 6px",
+  },
+  badgeMuted: {
+    fontSize: 10,
     color: "#6B7280",
-    cursor: "pointer",
-    padding: "8px 10px",
-    borderRadius: 8,
-    fontSize: 13,
-    transition: "all 0.15s",
+    fontFamily: "'JetBrains Mono', monospace",
   },
 
   // Main
@@ -583,12 +661,12 @@ const styles: Record<string, React.CSSProperties> = {
     overflow: "hidden",
   },
   dropZoneReady: {
-    borderColor: "#4D9EFF44",
-    background: "#1A1D2F",
+    borderColor: `${colors.accent}44`,
+    background: "#151E1D",
   },
   dropZoneActive: {
-    borderColor: "#4D9EFF",
-    background: "#0D1929",
+    borderColor: colors.accent,
+    background: "#0D1F1C",
     transform: "scale(1.005)",
   },
   dropRing: {
@@ -601,7 +679,7 @@ const styles: Record<string, React.CSSProperties> = {
     opacity: 0.4,
   },
   dropRingActive: {
-    borderColor: "#4D9EFF",
+    borderColor: colors.accent,
     width: 280,
     height: 280,
     opacity: 0.2,
@@ -618,7 +696,7 @@ const styles: Record<string, React.CSSProperties> = {
     transition: "all 0.2s",
   },
   dropIconActive: {
-    color: "#4D9EFF",
+    color: colors.accent,
     transform: "scale(1.15)",
   },
   dropLabel: {
@@ -653,9 +731,25 @@ const styles: Record<string, React.CSSProperties> = {
     fontWeight: 500,
     color: "#E8EAF0",
   },
+  transferNameRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+  },
+  transferDirIcon: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontSize: 12,
+    fontWeight: 700,
+    flexShrink: 0,
+  },
   transferSpeed: {
     fontSize: 12,
-    color: "#4D9EFF",
+    color: colors.accent,
     fontFamily: "'JetBrains Mono', monospace",
   },
   progressBar: {
@@ -667,7 +761,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   progressFill: {
     height: "100%",
-    background: "linear-gradient(90deg, #4D9EFF, #818CF8)",
+    background: `linear-gradient(90deg, ${colors.accent}, #5EEAD4)`,
     borderRadius: 2,
     transition: "width 0.3s",
   },
@@ -747,7 +841,7 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: "pointer",
   },
   btnPrimary: {
-    background: "#4D9EFF",
+    background: colors.accent,
     border: "none",
     borderRadius: 8,
     padding: "8px 16px",
@@ -755,5 +849,31 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: 13,
     fontWeight: 600,
     cursor: "pointer",
+  },
+  toast: {
+    position: "fixed" as const,
+    top: 20,
+    right: 20,
+    zIndex: 200,
+    background: "#1A1D27",
+    border: "1px solid #252836",
+    borderLeft: `3px solid ${colors.accent}`,
+    borderRadius: 10,
+    padding: "12px 16px",
+    fontSize: 13,
+    color: "#E8EAF0",
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    maxWidth: 380,
+    boxShadow: "0 8px 24px rgba(0,0,0,0.4)",
+    wordBreak: "break-all" as const,
+  },
+  toastDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    background: colors.accent,
+    flexShrink: 0,
   },
 };

@@ -3,13 +3,12 @@ const path = require("path");
 const configuracion = require("./servicios/configuracion");
 const { iniciarUDP, cerrarUDP } = require("./servicios/udp");
 const { iniciarTCP, cerrarTCP, enviarArchivo } = require("./servicios/tcp");
-const { useEffect } = require("react");
 
 let dispositivos = [];
-
+let mainWindow = null;
 
 function createWindow() {
-  const win = new BrowserWindow({
+  mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
     webPreferences: {
@@ -19,26 +18,35 @@ function createWindow() {
     },
   });
 
-  win.loadURL("http://localhost:5173");
+  mainWindow.loadURL("http://localhost:5173");
 }
 
 app.whenReady().then(() => {
   createWindow();
 
- 
   const alias = configuracion.obtenerAlias();
 
-  iniciarUDP(alias, (dispositivo) => {
-    const existe = dispositivos.find(d => d.ip === dispositivo.ip);
-    if (!existe) {
-      dispositivos.push(dispositivo);
-      console.log("Dispositivo encontrado:", dispositivo);
+  iniciarUDP(
+    alias,
+    (dispositivo) => {
+      const existe = dispositivos.find(d => d.ip === dispositivo.ip);
+      if (!existe) {
+        dispositivos.push(dispositivo);
+        console.log("Dispositivo encontrado:", dispositivo);
+      }
+    },
+    (ip) => {
+      dispositivos = dispositivos.filter(d => d.ip !== ip);
+      console.log("Dispositivo perdido:", ip);
     }
-  });
+  );
 
   iniciarTCP((archivo) => {
     console.log("Archivo recibido:", archivo);
-  });
+    if (mainWindow) {
+      mainWindow.webContents.send("archivo-recibido", archivo);
+    }
+  }, mainWindow);
 });
 
 app.on("will-quit", () => {
@@ -58,6 +66,10 @@ ipcMain.handle("agregarDispositivo", (_, dispositivo) => {
     dispositivos.push(dispositivo);
   }
 });
-ipcMain.handle("enviarArchivo", async (_, rutaArchivo, dispositivo) => {
-  return await enviarArchivo(rutaArchivo, dispositivo);
+ipcMain.handle("enviarArchivo", async (_, rutaArchivo, dispositivo, transferenciaId) => {
+  return await enviarArchivo(rutaArchivo, dispositivo, (enviados, total) => {
+    if (mainWindow) {
+      mainWindow.webContents.send("progreso-envio", { transferenciaId, enviados, total });
+    }
+  });
 });

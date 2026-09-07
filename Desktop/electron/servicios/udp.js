@@ -2,7 +2,11 @@ const dgram = require("dgram");
 const os = require("os");
 
 const PUERTO = 53317;
+const TTL_MS = 12000; // si no se escucha a alguien en 12s (2-3 anuncios seguidos perdidos), se considera desconectado
+const CHEQUEO_MS = 3000;
+
 let socket = null;
+let intervalos = [];
 
 function obtenerIP() {
   const interfaces = os.networkInterfaces();
@@ -16,8 +20,15 @@ function obtenerIP() {
   return "127.0.0.1";
 }
 
-function iniciarUDP(alias, onDispositivoEncontrado) {
+function iniciarUDP(alias, onDispositivoEncontrado, onDispositivoPerdido) {
   socket = dgram.createSocket("udp4");
+
+  // Última vez que se escuchó un anuncio de cada IP
+  const vistos = new Map();
+
+  function marcarVisto(ip) {
+    vistos.set(ip, Date.now());
+  }
 
   socket.on("error", (err) => {
     console.error("UDP error:", err);
@@ -31,6 +42,7 @@ function iniciarUDP(alias, onDispositivoEncontrado) {
       const datos = JSON.parse(msg.toString());
 
       if (datos.tipo === "anuncio") {
+        marcarVisto(info.address);
         onDispositivoEncontrado({
           alias: datos.alias,
           ip: info.address,
@@ -42,6 +54,7 @@ function iniciarUDP(alias, onDispositivoEncontrado) {
       }
 
       if (datos.alias && datos.deviceType) {
+        marcarVisto(info.address);
         onDispositivoEncontrado({
           alias: datos.alias,
           ip: info.address,
@@ -54,12 +67,27 @@ function iniciarUDP(alias, onDispositivoEncontrado) {
       // mensaje no válido, ignorar
     }
   });
-
+//53317
   socket.bind(PUERTO, () => {
     socket.setBroadcast(true);
     console.log(`UDP escuchando en ${obtenerIP()}:${PUERTO}`);
     anunciar(alias);
-    setInterval(() => anunciar(alias), 5000);
+
+    const idAnuncio = setInterval(() => anunciar(alias), 5000);
+
+    // Revisa periódicamente quién dejó de anunciarse y avisa que se perdió
+    const idChequeo = setInterval(() => {
+      const ahora = Date.now();
+      for (const [ip, ultimaVez] of vistos.entries()) {
+        if (ahora - ultimaVez > TTL_MS) {
+          vistos.delete(ip);
+          console.log("UDP: dispositivo perdido:", ip);
+          if (onDispositivoPerdido) onDispositivoPerdido(ip);
+        }
+      }
+    }, CHEQUEO_MS);
+
+    intervalos.push(idAnuncio, idChequeo);
   });
 }
 
@@ -81,6 +109,8 @@ function anunciar(alias) {
 }
 
 function cerrarUDP() {
+  intervalos.forEach(clearInterval);
+  intervalos = [];
   if (socket) {
     socket.close();
     socket = null;

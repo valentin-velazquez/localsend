@@ -1,13 +1,28 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const { dialog } = require("electron");
 const configuracion = require("./configuracion");
 
 const PUERTO = 53317;
 let servidor = null;
 let sesiones = {};
 
-function iniciarTCP(onArchivoRecibido) {
+// Si "carpeta/nombreArchivo" ya existe, prueba "nombre (1).ext", "nombre (2).ext",
+// etc. hasta encontrar uno libre, nunca pisa un archivo existente.
+function resolverNombreDisponible(carpeta, nombreArchivo) {
+  const ext = path.extname(nombreArchivo);
+  const base = path.basename(nombreArchivo, ext);
+  let candidato = nombreArchivo;
+  let contador = 1;
+  while (fs.existsSync(path.join(carpeta, candidato))) {
+    candidato = `${base} (${contador})${ext}`;
+    contador++;
+  }
+  return candidato;
+}
+
+function iniciarTCP(onArchivoRecibido, ventana) {
   servidor = http.createServer((req, res) => {
     console.log(">>>", req.method, req.url);
 
@@ -29,10 +44,37 @@ function iniciarTCP(onArchivoRecibido) {
     if (req.method === "POST" && req.url.startsWith("/api/localsend/v2/prepare-upload")) {
       let body = "";
       req.on("data", (chunk) => { body += chunk.toString(); });
-      req.on("end", () => {
+      req.on("end", async () => {
         try {
           const datos = JSON.parse(body);
           console.log("prepare-upload recibido:", JSON.stringify(datos, null, 2));
+
+          const alias = datos.info?.alias ?? "Dispositivo desconocido";
+          const archivos = Object.values(datos.files || {});
+          const primerArchivo = archivos[0];
+
+          if (!primerArchivo) {
+            res.writeHead(400);
+            res.end();
+            return;
+          }
+
+          const { response } = await dialog.showMessageBox(ventana, {
+            type: "question",
+            buttons: ["Rechazar", "Aceptar"],
+            defaultId: 1,
+            cancelId: 0,
+            title: "Transferencia entrante",
+            message: `${alias} quiere enviarte "${primerArchivo.fileName}"`,
+          });
+
+          const aceptado = response === 1; // índice 1 = "Aceptar"
+
+          if (!aceptado) {
+            res.writeHead(403, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Transferencia rechazada" }));
+            return;
+          }
 
           const files = {};
           for (const [fileId] of Object.entries(datos.files || {})) {
@@ -61,7 +103,8 @@ function iniciarTCP(onArchivoRecibido) {
       const nombreArchivo = sesion?.files?.[fileId]?.fileName || fileId || "archivo-recibido";
 
       const carpeta = configuracion.obtenerCarpeta();
-      const rutaFinal = path.join(carpeta, nombreArchivo);
+      const nombreFinal = resolverNombreDisponible(carpeta, nombreArchivo);
+      const rutaFinal = path.join(carpeta, nombreFinal);
 
       const writeStream = fs.createWriteStream(rutaFinal);
       req.pipe(writeStream);
@@ -69,7 +112,7 @@ function iniciarTCP(onArchivoRecibido) {
       writeStream.on("finish", () => {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ mensaje: "ok" }));
-        onArchivoRecibido({ nombre: nombreArchivo, ruta: rutaFinal });
+        onArchivoRecibido({ nombre: nombreFinal, ruta: rutaFinal });
         console.log("Archivo guardado:", rutaFinal);
       });
 
@@ -91,7 +134,7 @@ function iniciarTCP(onArchivoRecibido) {
   });
 }
 
-async function enviarArchivo(rutaArchivo, dispositivo) {
+async function enviarArchivo(rutaArchivo, dispositivo, onProgress) {
   const nombreArchivo = path.basename(rutaArchivo);
   const stat = fs.statSync(rutaArchivo);
   const tamano = stat.size;
@@ -164,8 +207,29 @@ async function enviarArchivo(rutaArchivo, dispositivo) {
     req.on("error", reject);
 
     const readStream = fs.createReadStream(rutaArchivo);
+
+    let enviados = 0;
+    let ultimoPorcentaje = -1;
+    readStream.on("data", (chunk) => {
+      enviados += chunk.length;
+      if (onProgress) {
+        const porcentaje = Math.min(99, Math.floor((enviados / tamano) * 100));
+        if (porcentaje !== ultimoPorcentaje) {
+          ultimoPorcentaje = porcentaje;
+          onProgress(porcentaje, 100);
+        }
+      }
+    });
+
     readStream.pipe(req);
   });
+
+  // Acá SÍ es la confirmación real: la promesa de arriba solo se resuelve
+  // cuando llegó la respuesta completa del otro lado. Recién ahora es
+  // honesto mostrar 100%.
+  if (onProgress) {
+    onProgress(100, 100);
+  }
 
   return { ok: true, nombre: nombreArchivo };
 }
